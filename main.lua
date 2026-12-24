@@ -1,8 +1,192 @@
-function love.draw()
-    --clear fills the whole screen with one color
-    love.graphics.clear(0.55, 0.5, 0.7)
+-- Coin Chase
 
-    --create a pink square (which soon will be the player)
-    love.graphics.setColor(1, 0.36, 0.6)
-    love.graphics.rectangle("fill", 384, 284, 32, 32)
+local cupid = require("cupid")
+
+local WIDTH, HEIGHT = 800, 600
+
+--list of wall boxes (x, y top-left corner; w, h size)
+local walls = {
+    --outer border
+  { x = 0, y = 0, w = WIDTH, h = 40 },
+  { x = 0, y = HEIGHT - 40, w = WIDTH, h = 40 },
+  { x = 0, y = 0, w = 40, h = HEIGHT },
+  { x = WIDTH - 40, y = 0, w = 40, h = HEIGHT },
+  -- interior walls
+  {x = 120, y = 120, w = 200, h = 40},
+  {x = 480, y = 120, w = 200, h = 40},
+  {x = 120, y = 440, w = 200, h = 40},
+  {x = 480, y = 440, w = 200, h = 40},
+  {x = 200, y = 240, w = 40, h = 120},
+  {x = 560, y = 240, w = 40, h = 120},
+}
+
+local coin
+local slimes = {}
+
+local state = "title" --"title", "play" or "over"
+local score = 0
+local hearts = 3
+local hurtTime = 0 --while this is above 0, slimes can't hurt the player
+local time = 0
+
+local player = { x = 384, y = 284, w = 32, h = 32, speed = 200 }
+
+local images = {}
+local font, bigFont
+-- scale and draw an image to fit inside a box
+local function drawSprite(image, box)
+  local scaleX = box.w / image:getWidth()
+  local scaleY = box.h / image:getHeight()
+  love.graphics.draw(image, box.x, box.y, 0, scaleX, scaleY)
+end
+
+local function drawAnimated(sprite, box)
+    local frame = math.floor(time * sprite.fps) % sprite.frames + 1
+    local scaleX = box.w / sprite.Width
+    local scaleY = box.h / sprite.Height
+    love.graphics.draw(sprite.image, sprite.quads[frame], box.x, box.y, 0, scaleX, scaleY)
+end
+
+local function freeSpot(w, h)
+    while true do
+        local box = {
+            x = love.math.random(0, WIDTH - w),
+            y = love.math.random(0, HEIGHT - h),
+            w = w,
+            h = h,
+        }
+        local free = true
+        for _, wall in ipairs(walls) do
+            if cupid.overlaps(box, wall) then
+                free = false
+            end
+        end
+        if free then
+            return box
+        end
+    end
+end
+local function placeCoin()
+    repeat
+        coin = freeSpot(32, 32)
+    until not cupid.overlaps(coin, player)
+end
+
+local function addSlime()
+    local slime
+    repeat
+        slime = freeSpot(32, 32)
+    until math.abs(slime.x - player.x) + math.abs(slime.y - player.y) > 250
+    --pick a random diagonal direction at 120px/s
+    slime.vx, slime.vy = 120, 120
+    if love.math.random(2) == 1 then
+        slime.vx = -120
+    end
+    if love.math.random(2) == 1 then
+        slime.vy = -120
+    end
+    table.insert(slimes, slime)
+end
+-- reset game state for a new round
+local function startGame()
+    state = "play"
+    score = 0
+    hearts = 3
+    hurtTime = 0
+    player.x, player.y = 384, 284
+    slimes = {}
+    placeCoin()
+    addSlime()
+    addSlime()
+end
+
+function love.load()
+  -- keep pixel art sharp when scaling up
+  love.graphics.setDefaultFilter("nearest", "nearest")
+  font = love.graphics.newFont(20)
+
+  images.player = love.graphics.newImage("sprites/player.png")
+    -- load the animated coin strip
+  images.coin = cupid.sprite("sprites/coin.png")
+  images.slime = love.graphics.newImage("sprites/slime.png")
+  images.heart = love.graphics.newImage("sprites/heart.png")
+  placeCoin()
+  addSlime()
+  addSlime()
+end
+
+local function updatePlayer(dt)
+    -- returns -1, 0 or 1 for arrows, WASD, and gamepads
+    local dx = cupid.input.axis("left", "right") * player.speed * dt
+    local dy = cupid.input.axis("up", "down") * player.speed * dt
+    cupid.move(player, dx, dy, walls)
+
+    if cupid.overlaps(player, coin) then
+        score = score + 1
+        placeCoin()
+    --spawn another slime every 5 coins
+    if score % 5 == 0 then
+        addSlime()
+    end
+end
+end
+local function updateSlimes(dt)
+    for _, slime in ipairs(slimes) do
+        local hit = cupid.move(slime, slime.vx * dt, slime.vy * dt, walls)
+        --bounce off walls by flipping velocity
+        if hit.left or hit.right then
+            slime.vx = -slime.vx
+        end
+        if hit.up or hit.down then
+            slime.vy = -slime.vy
+        end
+
+            if hurtTime <= 0 and cupid.overlaps(player, slime) then
+                hearts = hearts - 1
+                hurtTime = 1.5
+        end
+    end
+end
+
+    if hurtTime > 0 then
+        hurtTime = hurtTime - dt
+    end
+end
+
+function love.update(dt)
+  -- update cupid input state first each frame
+  cupid.update(dt)
+  time = time + dt
+  
+  hurtTime = hurtTime - dt
+  updatePlayer(dt)
+  updateSlimes(dt)
+end
+
+function love.draw()
+  -- clear fills the whole screen with one color.
+  love.graphics.clear(0.55, 0.5, 0.7)
+
+  -- draw walls
+  love.graphics.setColor(0.25, 0.2, 0.35)
+  for _, wall in ipairs(walls) do
+    love.graphics.rectangle("fill", wall.x, wall.y, wall.w, wall.h)
+  end
+
+  -- reset color to white so sprites aren't tinted
+  love.graphics.setColor(1, 1, 1)
+  drawAnimated(images.coin, coin)
+  for _, slime in ipairs(slimes) do
+    drawSprite(images.slime, slime)
+  end
+  -- blink the player every 0.1s while invincible
+  if hurtTime <= 0 or math.floor(hurtTime * 10) % 2 == 0 then
+    drawSprite(images.player, player)
+  end
+  -- draw the score on the top wall
+  love.graphics.setFont(font)
+  love.graphics.print("Score: " .. score, 48, 9)
+  for i = 1, hearts do
+    drawSprite(images.heart, {x = WIDTH - 8 - 36 * i, y = 4, w = 32, h = 32})
+  end
 end
